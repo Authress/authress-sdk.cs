@@ -10,14 +10,14 @@ namespace Authress.SDK.Utilities {
             }
 
             if (urlString.StartsWith("http")) {
-                return urlString;
+                return RemoveTrailingSlashes(urlString);
             }
 
             if (Regex.IsMatch(urlString, @"^localhost", RegexOptions.IgnoreCase)) {
-                return $"http://{urlString}";
+                return RemoveTrailingSlashes($"http://{urlString}");
             }
 
-            return $"https://{urlString}";
+            return RemoveTrailingSlashes($"https://{urlString}");
         }
 
         internal static string SanitizeIssuerUrl(string rawUrlString) {
@@ -36,7 +36,11 @@ namespace Authress.SDK.Utilities {
                 sanitizedUrlString = newSanitizedUrl.Uri.ToString();
             }
 
-            return sanitizedUrlString.Replace(@"[/]+$", "");
+            return RemoveTrailingSlashes(sanitizedUrlString);
+        }
+
+        private static string RemoveTrailingSlashes(string urlString) {
+            return Regex.Replace(urlString, "/+$", "");
         }
     }
 }
