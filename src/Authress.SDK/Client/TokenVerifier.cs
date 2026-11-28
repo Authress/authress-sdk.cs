@@ -130,30 +130,6 @@ namespace Authress.SDK
             return foundKey;
         }
 
-        private class CanonicalIssuer {
-            public string Url { get; set; }
-            public string Path { get; set; }
-        }
-
-        /// <summary>
-        /// The service client check and the JWKS fetch must read the same issuer value. Any issuer that a runtime could normalise differently is rejected.
-        /// </summary>
-        private static CanonicalIssuer GetCanonicalIssuer(string issuer) {
-            var issuerMatch = Regex.Match(issuer, @"^([a-z][a-z0-9+.-]*://[^/@?#\\]+)(/[^?#\\]*)?\z", RegexOptions.IgnoreCase);
-            if (!issuerMatch.Success) {
-                return null;
-            }
-
-            var path = issuerMatch.Groups[2].Value;
-            path = path.EndsWith("/") ? path.Substring(0, path.Length - 1) : path;
-            var segments = path.Length == 0 ? new string[0] : path.Substring(1).Split('/');
-            if (segments.Any(segment => segment.Length == 0 || segment == "." || segment == ".." || Regex.IsMatch(segment, "%(2e|2f|5c)", RegexOptions.IgnoreCase))) {
-                return null;
-            }
-
-            return new CanonicalIssuer { Url = $"{issuerMatch.Groups[1].Value}{path}", Path = path };
-        }
-
         public async Task<VerifiedUserIdentity> VerifyToken(string authorizationHeaderValue) {
             if (string.IsNullOrEmpty(authorizationHeaderValue)) {
                 throw new ArgumentNullException("Unauthorized: Token not specified");
@@ -172,11 +148,6 @@ namespace Authress.SDK
                 throw new TokenVerificationException("Unauthorized: No Issuer found");
             }
 
-            var canonicalIssuer = GetCanonicalIssuer(unverifiedJwtPayload.Issuer);
-            if (canonicalIssuer == null) {
-                throw new TokenVerificationException($"Unauthorized: Invalid Issuer: {unverifiedJwtPayload.Issuer}");
-            }
-
             if (unverifiedJwtPayload.Expires < DateTime.UtcNow) {
                 throw new TokenVerificationException("Unauthorized: Token is expired");
             }
@@ -185,24 +156,31 @@ namespace Authress.SDK
                 throw new ArgumentNullException("The authress custom domain must be specified in the AuthressSettings.");
             }
 
-            var completeIssuerUrl = new Uri(Sanitizers.SanitizeIssuerUrl(authressCustomDomain));
-            var altIssuerUrl = new Uri(Sanitizers.SanitizeUrl(authressCustomDomain));
-            try {
-                if (new Uri(unverifiedJwtPayload.Issuer).GetLeftPart(UriPartial.Authority) != completeIssuerUrl.GetLeftPart(UriPartial.Authority)
-                    && new Uri(unverifiedJwtPayload.Issuer).GetLeftPart(UriPartial.Authority) != altIssuerUrl.GetLeftPart(UriPartial.Authority)) {
-                    throw new TokenVerificationException($"Unauthorized: Invalid Issuer: {unverifiedJwtPayload.Issuer}");
+            var completeIssuerUrlOrigin = new Uri(Sanitizers.SanitizeIssuerUrl(authressCustomDomain)).GetLeftPart(UriPartial.Authority);
+            var altIssuerUrlOrigin = new Uri(Sanitizers.SanitizeUrl(authressCustomDomain)).GetLeftPart(UriPartial.Authority);
+            var allowedIssuerOrigins = new[] { completeIssuerUrlOrigin, altIssuerUrlOrigin };
+
+            // The issuer must either be exactly the Authress custom domain, or otherwise it must be a service client issuer for that domain.
+            // * Service client tokens must have the sub and the client_id exactly match the clientId in the issuer, and the keys are only ever fetched from that client's jwks.
+            // * The clientId is everything after the /v1/clients/ up until the next path separator, and the jwks url is constructed from it, so that any trailing parts of the issuer are never used.
+            var issuer = unverifiedJwtPayload.Issuer;
+            string jwkKeyListBaseUrl;
+            var topLevelIssuerOrigin = allowedIssuerOrigins.FirstOrDefault(origin => issuer == origin || issuer == $"{origin}/");
+            if (topLevelIssuerOrigin != null) {
+                jwkKeyListBaseUrl = topLevelIssuerOrigin;
+            } else {
+                var serviceClientIssuerPrefix = allowedIssuerOrigins.Select(origin => $"{origin}/v1/clients/").FirstOrDefault(prefix => issuer.StartsWith(prefix, StringComparison.Ordinal));
+                if (serviceClientIssuerPrefix == null) {
+                    throw new TokenVerificationException($"Unauthorized: Invalid Issuer: {issuer}");
                 }
-            } catch (Exception) {
-                throw new TokenVerificationException($"Unauthorized: Invalid Issuer: {unverifiedJwtPayload.Issuer}");
+                var clientId = issuer.Substring(serviceClientIssuerPrefix.Length).Split('/')[0];
+                if (clientId.Length == 0 || clientId == "." || clientId == ".." || clientId != unverifiedJwtPayload.ClientId || clientId != unverifiedJwtPayload.Subject) {
+                    throw new TokenVerificationException($"Unauthorized: Invalid Sub found for service client token: {unverifiedJwtPayload.Subject}");
+                }
+                jwkKeyListBaseUrl = $"{serviceClientIssuerPrefix}{Uri.EscapeDataString(clientId)}";
             }
 
-            // Handle service client checking
-            var clientIdMatcher = Regex.Match(canonicalIssuer.Path, @"^/v\d/clients/(?<ServiceClientId>[^/]+)/?$");
-            if (clientIdMatcher.Success && clientIdMatcher.Groups["ServiceClientId"].Value != unverifiedJwtPayload.Subject) {
-                throw new TokenVerificationException($"Unauthorized: Invalid Sub found for service client token: {unverifiedJwtPayload.Subject}");
-            }
-
-            var key = await getPublicKey(canonicalIssuer.Url, jwtHeader.KeyId);
+            var key = await getPublicKey(jwkKeyListBaseUrl, jwtHeader.KeyId);
 
             var verifiedUserIdentity = VerifySignature(jwtToken, key);
             return verifiedUserIdentity;

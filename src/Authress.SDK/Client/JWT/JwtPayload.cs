@@ -15,6 +15,9 @@ namespace Authress.SDK.Client.JWT
         [DataMember(Name = "iss")]
         internal string Issuer { get; set; }
 
+        [DataMember(Name = "client_id")]
+        internal string ClientId { get; set; }
+
         [DataMember(Name = "exp")]
         [JsonConverter(typeof(UnixDateTimeConverter))]
         internal DateTimeOffset Expires { get; set; }

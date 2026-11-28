@@ -126,6 +126,7 @@ namespace Authress.SDK
                     AdditionalHeaderClaims = new Dictionary<string, object> { { "kid",  accessKey.KeyId } },
                     Subject = new System.Security.Claims.ClaimsIdentity(new [] {
                         new Claim("sub", accessKey.ClientId),
+                        new Claim("client_id", accessKey.ClientId),
                         new Claim("scopes", "openid")
                     })
 
