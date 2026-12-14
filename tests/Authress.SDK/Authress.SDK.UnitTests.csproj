@@ -2,7 +2,7 @@
   <PropertyGroup>
     <Description>UnitTests for Authress SDK</Description>
     <Authors>Authress Developers</Authors>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType>portable</DebugType>
     <AssemblyName>Authress.SDK.UnitTests</AssemblyName>
