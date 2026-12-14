@@ -186,6 +186,7 @@ namespace Authress.SDK.UnitTests
             mockHttpClient.VerifyAll();
         }
 
+        // Apparently this test is flaky for some reason, but we must not remove it.
         [Fact(DisplayName = "Authress.SDK.UnitTests.OptimisticPerformanceHandlerTests.TimeoutDuringGet: Timeout during GET. If this test times out, it means the cache is broken, because the timeouts are skipped because the cache comes into play.", Timeout = 1000)]
         public async Task TimeoutDuringGet()
         {
@@ -208,28 +209,29 @@ namespace Authress.SDK.UnitTests
             var taskSource3 = new TaskCompletionSource<bool>();
             var manualTaskToComplete3 = taskSource3.Task;
 
+            var responsesInOrder = new Queue<Func<Task<HttpResponseMessage>>>(new Func<Task<HttpResponseMessage>>[] {
+                () => Task.FromResult(new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult1.ToHttpContent() }),
+                async () => {
+                    await manualTaskToComplete1;
+                    return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult2.ToHttpContent() };
+                },
+                async () => {
+                    await manualTaskToComplete2;
+                    return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult3.ToHttpContent() };
+                },
+                async () => {
+                    await manualTaskToComplete3;
+                    return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult4.ToHttpContent() };
+                }
+            });
+
+            // Every request after the first four never responds, so the cache is the only thing that can answer them.
             var mockHttpClient = new Mock<HttpClientHandler>(MockBehavior.Strict);
-            mockHttpClient.Protected().SetupSequence<Task<HttpResponseMessage>>(
+            mockHttpClient.Protected().Setup<Task<HttpResponseMessage>>(
                 "SendAsync",
                 ItExpr.IsAny<HttpRequestMessage>(),
                 ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync(() => new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult1.ToHttpContent() })
-            .Returns(async () => {
-                await manualTaskToComplete1;
-                return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult2.ToHttpContent() };
-            })
-            .Returns(async () => {
-                await manualTaskToComplete2;
-                return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult3.ToHttpContent() };
-            })
-            .Returns(async () => {
-                await manualTaskToComplete3;
-                return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult4.ToHttpContent() };
-            })
-            .Returns(async () => {
-                await new TaskCompletionSource<bool>().Task;
-                return new HttpResponseMessage { StatusCode = HttpStatusCode.OK, Content = expectedResult4.ToHttpContent() };
-            });
+            .Returns(() => responsesInOrder.Count > 0 ? responsesInOrder.Dequeue()() : new TaskCompletionSource<HttpResponseMessage>().Task);
 
             var mockFactory = new Mock<IHttpClientHandlerFactory>(MockBehavior.Strict);
             mockFactory.Setup(factory => factory.Create()).Returns(mockHttpClient.Object);
@@ -245,18 +247,26 @@ namespace Authress.SDK.UnitTests
             responseWhenTimeout.Should().BeEquivalentTo(expectedResult1);
             responseWhenTimeout2.Should().BeEquivalentTo(expectedResult1);
 
+            // The cache is updated in a background continuation after each delayed response completes, so a fixed delay before reading it is not long enough on a slow machine.
+            // Instead wait until the cache returns the expected value, the test Timeout bounds the wait.
+            async Task<UserResources> WaitUntilCacheReturns(UserResources expected) {
+                while (true) {
+                    var cachedResult = await client.GetUserResources(userId, resourceId, permission, CollectionConfigurationEnum.INCLUDE_NESTED);
+                    if (cachedResult.UserId == expected.UserId) {
+                        return cachedResult;
+                    }
+                    await Task.Delay(1);
+                }
+            }
+
             // Check after timeouts are done.
             taskSource1.SetResult(true);
-            // Since this is in the background we have delay this thread until the background update is completed
-            await Task.Delay(10);
+            await WaitUntilCacheReturns(expectedResult2);
             taskSource2.SetResult(true);
-            // Since this is in the background we have delay this thread until the background update is completed
-            await Task.Delay(10);
+            await WaitUntilCacheReturns(expectedResult3);
             taskSource3.SetResult(true);
-            // Since this is in the background we have delay this thread until the background update is completed
-            await Task.Delay(10);
 
-            var responseWhenSuccessAfterTimeout = await client.GetUserResources(userId, resourceId, permission, CollectionConfigurationEnum.INCLUDE_NESTED);
+            var responseWhenSuccessAfterTimeout = await WaitUntilCacheReturns(expectedResult4);
             responseWhenSuccessAfterTimeout.Should().BeEquivalentTo(expectedResult4);
 
             mockFactory.Verify(mockFactory => mockFactory.Create(), Times.Once());
