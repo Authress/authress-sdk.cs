@@ -35,7 +35,7 @@ jobs:
       uses: NuGet/login@v1
       id: login
       with:
-        user: authress
+        user: rhosys
     - name: Deploy
       if: github.repository_owner == 'Authress' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && github.event_name == 'push'
       run: |
