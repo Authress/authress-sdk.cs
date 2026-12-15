@@ -44,7 +44,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             "validRS512With3072BitKey", "validRS512With8192BitKey", "validRS256With3072BitKey",
             "validES384", "validES512", "validES384WhenJwkHasNoAlg", "validES512WhenJwkHasNoAlg"
         };
-        private static readonly string[] AcceptedUntilPhase2KeySizeBounds = { "validRS512With1024BitKey", "validRS512With8200BitKey" };
+        private static readonly string[] RejectedOutsideTheRsaKeySizeBounds = { "validRS512With1024BitKey", "validRS512With8200BitKey" };
         private static readonly string[] InvalidSignatureTokens = { "tamperedSignature", "tamperedPayload", "algNoneUnsigned" };
         private static readonly (string token, string algorithm, string keyType)[] UnsupportedUntilPhase4MlDsaSupport = {
             ("validMlDsa44", "ML-DSA-44", "AKP"), ("validMlDsa65", "ML-DSA-65", "AKP"), ("validMlDsa87", "ML-DSA-87", "AKP")
@@ -52,7 +52,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
 
         [Fact]
         public void EveryFixtureTokenHasAnExpectedOutcome() {
-            var pinned = AcceptedTokens.Concat(AcceptedUntilPhase2KeySizeBounds).Concat(InvalidSignatureTokens)
+            var pinned = AcceptedTokens.Concat(RejectedOutsideTheRsaKeySizeBounds).Concat(InvalidSignatureTokens)
                 .Concat(UnsupportedUntilPhase4MlDsaSupport.Select(c => c.token))
                 .Concat(new[] { "validES256", "unknownKid", "expired", "wrongIssuer" });
 
@@ -70,10 +70,10 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         }
 
         [Theory]
-        [InlineData("validRS512With1024BitKey")]
-        [InlineData("validRS512With8200BitKey")]
-        public async Task WillChangeInPhase2_RsaToken_OutsideTheKeySizeBounds_IsAccepted(string tokenName) {
-            AssertAccepted(await PqcFixtureHarness.Verify("tokens", tokenName), "user_fixture");
+        [InlineData("validRS512With1024BitKey", 1024)]
+        [InlineData("validRS512With8200BitKey", 8200)]
+        public async Task RsaToken_OutsideTheKeySizeBounds_IsRejected(string tokenName, int modulusBits) {
+            AssertRejected(await PqcFixtureHarness.Verify("tokens", tokenName), typeof(TokenVerificationException), $"Unauthorized: RSA key size {modulusBits} bits is outside 2048 to 8192");
         }
 
         [Theory]

@@ -273,6 +273,9 @@ namespace Authress.SDK
             return Convert.FromBase64String(result);
         }
 
+        private const int MinimumRsaModulusBits = 2048;
+        private const int MaximumRsaModulusBits = 8192;
+
         private VerifiedUserIdentity VerifySignature(string jwtToken, Jwk key, Client.JWT.JwtPayload unverifiedJwtPayload) {
             var algorithm = ResolveAlgorithm(key);
             var tokenParts = jwtToken.Split('.');
@@ -286,8 +289,13 @@ namespace Authress.SDK
                     var edDsaPublicKey = NSec.Cryptography.PublicKey.Import(SignatureAlgorithm.Ed25519, ConvertFromBase64Url("MCowBQYDK2VwAyEA" + key.x), KeyBlobFormat.PkixPublicKey);
                     signatureIsValid = SignatureAlgorithm.Ed25519.Verify(edDsaPublicKey, signedData, signature);
                 } else if ((algorithm == "RS256" || algorithm == "RS512") && (key.kty == null || key.kty == "RSA")) {
+                    var modulus = ConvertFromBase64Url(key.n);
+                    var modulusBits = (int)new System.Numerics.BigInteger(modulus, isUnsigned: true, isBigEndian: true).GetBitLength();
+                    if (modulusBits < MinimumRsaModulusBits || modulusBits > MaximumRsaModulusBits) {
+                        throw new TokenVerificationException($"Unauthorized: RSA key size {modulusBits} bits is outside {MinimumRsaModulusBits} to {MaximumRsaModulusBits}");
+                    }
                     using var rsa = RSA.Create();
-                    rsa.ImportParameters(new RSAParameters { Modulus = ConvertFromBase64Url(key.n), Exponent = ConvertFromBase64Url(key.e) });
+                    rsa.ImportParameters(new RSAParameters { Modulus = modulus, Exponent = ConvertFromBase64Url(key.e) });
                     var hash = algorithm == "RS256" ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA512;
                     signatureIsValid = rsa.VerifyData(signedData, signature, hash, RSASignaturePadding.Pkcs1);
                 } else if ((algorithm == "ES384" && key.kty == "EC" && key.crv == "P-384") || (algorithm == "ES512" && key.kty == "EC" && key.crv == "P-521")) {
