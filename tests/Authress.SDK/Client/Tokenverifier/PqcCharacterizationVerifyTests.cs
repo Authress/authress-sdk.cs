@@ -41,13 +41,11 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             "validEdDSAWhenJwkHasNoAlg", "validRS512WhenJwkHasNoAlg",
             "validEdDSAWithAkpKeyInJwks", "validEdDSAWithUnknownKeyTypeInJwks", "validEdDSAWithNonStringJwkMembers",
             "headerAlgDiffersFromJwkAlg", "headerAlgRS256ForRS512Key",
-            "validRS512With3072BitKey", "validRS512With8192BitKey", "validRS256With3072BitKey"
+            "validRS512With3072BitKey", "validRS512With8192BitKey", "validRS256With3072BitKey",
+            "validES384", "validES512", "validES384WhenJwkHasNoAlg", "validES512WhenJwkHasNoAlg"
         };
         private static readonly string[] AcceptedUntilPhase2KeySizeBounds = { "validRS512With1024BitKey", "validRS512With8200BitKey" };
         private static readonly string[] InvalidSignatureTokens = { "tamperedSignature", "tamperedPayload", "algNoneUnsigned" };
-        private static readonly (string token, string algorithm, string keyType)[] UnsupportedUntilPhase1EcSupport = {
-            ("validES384", "ES384", "EC"), ("validES512", "ES512", "EC"), ("validES384WhenJwkHasNoAlg", null, "EC"), ("validES512WhenJwkHasNoAlg", null, "EC")
-        };
         private static readonly (string token, string algorithm, string keyType)[] UnsupportedUntilPhase4MlDsaSupport = {
             ("validMlDsa44", "ML-DSA-44", "AKP"), ("validMlDsa65", "ML-DSA-65", "AKP"), ("validMlDsa87", "ML-DSA-87", "AKP")
         };
@@ -55,7 +53,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         [Fact]
         public void EveryFixtureTokenHasAnExpectedOutcome() {
             var pinned = AcceptedTokens.Concat(AcceptedUntilPhase2KeySizeBounds).Concat(InvalidSignatureTokens)
-                .Concat(UnsupportedUntilPhase1EcSupport.Select(c => c.token)).Concat(UnsupportedUntilPhase4MlDsaSupport.Select(c => c.token))
+                .Concat(UnsupportedUntilPhase4MlDsaSupport.Select(c => c.token))
                 .Concat(new[] { "validES256", "unknownKid", "expired", "wrongIssuer" });
 
             pinned.Should().BeEquivalentTo(((JObject)PqcFixtureHarness.Fixtures["tokens"]).Properties().Select(p => p.Name));
@@ -96,13 +94,32 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             AssertUnsupported(await PqcFixtureHarness.Verify("tokens", "validES256"), "ES256", "EC");
         }
 
-        [Theory]
-        [InlineData("validES384", "ES384")]
-        [InlineData("validES512", "ES512")]
-        [InlineData("validES384WhenJwkHasNoAlg", null)]
-        [InlineData("validES512WhenJwkHasNoAlg", null)]
-        public async Task WillChangeInPhase1_Es384AndEs512Tokens_AreRejectedAsUnsupported(string tokenName, string algorithm) {
-            AssertUnsupported(await PqcFixtureHarness.Verify("tokens", tokenName), algorithm, "EC");
+        [Fact]
+        public async Task EcKeyWhoseDeclaredAlgDoesNotMatchItsCurve_IsRejectedAsUnsupported() {
+            var es384Key = (JObject)((JArray)PqcFixtureHarness.Fixtures["jwks"]["jwksEcWithAlg"]["keys"]).Single(key => (string)key["kid"] == "es384-1").DeepClone();
+            es384Key["alg"] = "ES512";
+            var jwks = new JObject { ["keys"] = new JArray(es384Key) }.ToString(Formatting.None);
+
+            AssertUnsupported(await PqcFixtureHarness.VerifyTokenWithJwksJson(PqcFixtureHarness.TokenOf("tokens", "validES384"), jwks, PqcFixtureHarness.CustomDomain), "ES512", "EC");
+        }
+
+        [Fact]
+        public async Task P256KeyWithoutAnAlg_IsRejectedAsUnsupportedBecauseP256HasNoDefault() {
+            var es256Key = (JObject)((JArray)PqcFixtureHarness.Fixtures["jwks"]["jwksAllWithAlg"]["keys"]).Single(key => (string)key["kid"] == "es256-1").DeepClone();
+            es256Key.Remove("alg");
+            var jwks = new JObject { ["keys"] = new JArray(es256Key) }.ToString(Formatting.None);
+
+            AssertUnsupported(await PqcFixtureHarness.VerifyTokenWithJwksJson(PqcFixtureHarness.TokenOf("tokens", "validES256"), jwks, PqcFixtureHarness.CustomDomain), null, "EC");
+        }
+
+        [Fact]
+        public async Task Es384Token_WithATamperedSignature_IsRejected() {
+            var token = PqcFixtureHarness.TokenOf("tokens", "validES384");
+            var parts = token.Split('.');
+            var tampered = $"{parts[0]}.{parts[1]}.{(parts[2][0] == 'A' ? 'B' : 'A')}{parts[2].Substring(1)}";
+            var jwks = PqcFixtureHarness.Fixtures["jwks"]["jwksEcWithAlg"].ToString(Formatting.None);
+
+            AssertRejected(await PqcFixtureHarness.VerifyTokenWithJwksJson(tampered, jwks, PqcFixtureHarness.CustomDomain), typeof(TokenVerificationException), InvalidSignature);
         }
 
         [Theory]

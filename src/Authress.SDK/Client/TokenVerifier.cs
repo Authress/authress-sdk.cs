@@ -84,6 +84,10 @@ namespace Authress.SDK
         [DataMember]
         public string x { get; set; }
 
+        // ECDSA
+        [DataMember]
+        public string y { get; set; }
+
         // RSA
         [DataMember]
         public string n { get; set; }
@@ -171,6 +175,13 @@ namespace Authress.SDK
             if (key.kty == "RSA") {
                 return "RS512";
             }
+            // P-256 has no default, ES256 is not verified.
+            if (key.kty == "EC" && key.crv == "P-384") {
+                return "ES384";
+            }
+            if (key.kty == "EC" && key.crv == "P-521") {
+                return "ES512";
+            }
             return null;
         }
 
@@ -250,6 +261,9 @@ namespace Authress.SDK
         }
 
         private byte[] ConvertFromBase64Url(string base64String) {
+            if (base64String == null) {
+                throw new FormatException("A required key member is missing");
+            }
             var result = base64String.Replace('_', '/').Replace('-', '+');
             switch(result.Length % 4) {
                 case 2: result += "=="; break;
@@ -276,6 +290,12 @@ namespace Authress.SDK
                     rsa.ImportParameters(new RSAParameters { Modulus = ConvertFromBase64Url(key.n), Exponent = ConvertFromBase64Url(key.e) });
                     var hash = algorithm == "RS256" ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA512;
                     signatureIsValid = rsa.VerifyData(signedData, signature, hash, RSASignaturePadding.Pkcs1);
+                } else if ((algorithm == "ES384" && key.kty == "EC" && key.crv == "P-384") || (algorithm == "ES512" && key.kty == "EC" && key.crv == "P-521")) {
+                    var curve = algorithm == "ES384" ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP521;
+                    using var ecdsa = ECDsa.Create(new ECParameters { Curve = curve, Q = new ECPoint { X = ConvertFromBase64Url(key.x), Y = ConvertFromBase64Url(key.y) } });
+                    var hash = algorithm == "ES384" ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA512;
+                    // JWS ECDSA signatures are the raw r||s concatenation, which is the IEEE P1363 format.
+                    signatureIsValid = ecdsa.VerifyData(signedData, signature, hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
                 } else {
                     throw new UnsupportedAlgorithmException(algorithm, key.kty);
                 }
