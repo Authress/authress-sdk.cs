@@ -21,6 +21,9 @@ namespace Authress.SDK.Client.JWT
         [DataMember(Name = "exp")]
         [JsonConverter(typeof(UnixDateTimeConverter))]
         internal DateTimeOffset Expires { get; set; }
+        [DataMember(Name = "nbf")]
+        [JsonConverter(typeof(UnixDateTimeConverter))]
+        internal DateTimeOffset? NotBefore { get; set; }
     }
 
     [DataContract]

@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Threading.Tasks;
 using Authress.SDK.Client;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -45,14 +46,24 @@ namespace Authress.SDK
     public class TokenVerificationException : Exception {
 
         internal TokenVerificationException(String message) : base(message) {}
+
+        internal TokenVerificationException(String message, Exception innerException) : base(message, innerException) {}
     }
 
+    /// <summary>
+    /// The token was signed by a key whose algorithm this SDK version does not verify, so the user must be treated as Unauthorized.
+    /// Upgrading the SDK adds support for newer algorithms published in the Authress JWKS.
+    /// </summary>
+    public class UnsupportedAlgorithmException : TokenVerificationException {
+        /// <summary>
+        /// The algorithm resolved from the JWK, or null when the key type has no algorithm this SDK can default to.
+        /// </summary>
+        public string Algorithm { get; }
 
-    [JsonConverter(typeof(StringEnumConverter))]
-    internal enum Alg {
-        [EnumMember(Value = "EdDSA")] EdDSA = 1,
-        [EnumMember(Value = "RS256")] RS256 = 2,
-        [EnumMember(Value = "RS512")] RS512 = 3
+        internal UnsupportedAlgorithmException(string algorithm, string keyType)
+            : base($"Unauthorized: Unsupported algorithm '{algorithm ?? "(none)"}' for key type '{keyType ?? "(none)"}'") {
+            Algorithm = algorithm;
+        }
     }
 
     [DataContract]
@@ -61,7 +72,7 @@ namespace Authress.SDK
         public string kid { get; set; }
 
         [DataMember(Name="alg", EmitDefaultValue=false)]
-        public Alg Alg { get; set; }
+        public string Alg { get; set; }
 
         [DataMember]
         public string kty { get; set; }
@@ -78,12 +89,6 @@ namespace Authress.SDK
         public string n { get; set; }
         [DataMember]
         public string e { get; set; }
-    }
-
-    [DataContract]
-    internal class JwkResponse {
-        [DataMember(Name="keys", EmitDefaultValue=false)]
-        public IList<Jwk> Keys;
     }
 
     internal class TokenVerifier {
@@ -107,17 +112,17 @@ namespace Authress.SDK
                 }
             }
 
-            JwkResponse jwkResponse;
+            string jwksBody;
 
             var path = $"{issuer}/.well-known/openid-configuration/jwks";
             var client = await authressHttpClientProvider.GetHttpClientAsync();
             using (var response = await client.GetAsync(path))
             {
                 await response.ThrowIfNotSuccessStatusCode();
-                jwkResponse = await response.Content.ReadAsAsync<JwkResponse>();
+                jwksBody = await response.Content.ReadAsStringAsync();
             }
 
-            var foundKey = jwkResponse.Keys.FirstOrDefault(k => k.kid == keyId);
+            var foundKey = FindKeyById(jwksBody, keyId);
             if (foundKey == null) {
                 throw new TokenVerificationException("No matching public key found for token");
             }
@@ -130,6 +135,45 @@ namespace Authress.SDK
             return foundKey;
         }
 
+        /// <summary>
+        /// Authress adds new key types to the JWKS over time, so only the key matching the kid is ever interpreted. Every other entry is ignored, whatever its shape.
+        /// </summary>
+        private static Jwk FindKeyById(string jwksBody, string keyId) {
+            JArray keys;
+            try {
+                keys = JObject.Parse(jwksBody)["keys"] as JArray;
+            } catch (JsonException exception) {
+                throw new TokenVerificationException("Unauthorized: The JWKS could not be read", exception);
+            }
+
+            var matchingKey = keys?.OfType<JObject>().FirstOrDefault(key => key["kid"]?.Type == JTokenType.String && (string)key["kid"] == keyId);
+            if (matchingKey == null) {
+                return null;
+            }
+
+            try {
+                return matchingKey.ToObject<Jwk>();
+            } catch (JsonException exception) {
+                throw new TokenVerificationException("Unauthorized: The public key for the token could not be read", exception);
+            }
+        }
+
+        /// <summary>
+        /// The algorithm always comes from the JWK and never from the token header. A JWK without an alg uses the Authress default for its key type.
+        /// </summary>
+        internal static string ResolveAlgorithm(Jwk key) {
+            if (!string.IsNullOrEmpty(key.Alg)) {
+                return key.Alg;
+            }
+            if (key.kty == "OKP" && key.crv == "Ed25519") {
+                return "EdDSA";
+            }
+            if (key.kty == "RSA") {
+                return "RS512";
+            }
+            return null;
+        }
+
         public async Task<VerifiedUserIdentity> VerifyToken(string authorizationHeaderValue) {
             if (string.IsNullOrEmpty(authorizationHeaderValue)) {
                 throw new ArgumentNullException("Unauthorized: Token not specified");
@@ -137,8 +181,22 @@ namespace Authress.SDK
 
             var jwtToken = authorizationHeaderValue.Trim().Replace("Bearer ", string.Empty, StringComparison.InvariantCultureIgnoreCase);
 
-            var jwtHeader = JsonConvert.DeserializeObject<Client.JWT.JwtHeader>(Base64UrlEncoder.Decode(jwtToken.Split('.')[0]));
-            var unverifiedJwtPayload = JsonConvert.DeserializeObject<Client.JWT.JwtPayload>(Base64UrlEncoder.Decode(jwtToken.Split('.')[1]));
+            var tokenParts = jwtToken.Split('.');
+            if (tokenParts.Length != 3) {
+                throw new TokenVerificationException("Unauthorized: Invalid token");
+            }
+
+            Client.JWT.JwtHeader jwtHeader;
+            Client.JWT.JwtPayload unverifiedJwtPayload;
+            try {
+                jwtHeader = JsonConvert.DeserializeObject<Client.JWT.JwtHeader>(Base64UrlEncoder.Decode(tokenParts[0]));
+                unverifiedJwtPayload = JsonConvert.DeserializeObject<Client.JWT.JwtPayload>(Base64UrlEncoder.Decode(tokenParts[1]));
+            } catch (Exception exception) when (exception is JsonException || exception is FormatException || exception is ArgumentException) {
+                throw new TokenVerificationException("Unauthorized: Invalid token", exception);
+            }
+            if (jwtHeader == null || unverifiedJwtPayload == null) {
+                throw new TokenVerificationException("Unauthorized: Invalid token");
+            }
 
             if (string.IsNullOrEmpty(jwtHeader.KeyId)) {
                 throw new TokenVerificationException("Unauthorized: No KID in token");
@@ -150,6 +208,11 @@ namespace Authress.SDK
 
             if (unverifiedJwtPayload.Expires < DateTime.UtcNow) {
                 throw new TokenVerificationException("Unauthorized: Token is expired");
+            }
+
+            // The same five minute clock skew IdentityModel applied when it validated the RSA tokens.
+            if (unverifiedJwtPayload.NotBefore.HasValue && unverifiedJwtPayload.NotBefore.Value > DateTime.UtcNow.AddMinutes(5)) {
+                throw new TokenVerificationException("Unauthorized: Token is not yet valid");
             }
 
             if (string.IsNullOrEmpty(authressCustomDomain)) {
@@ -182,7 +245,7 @@ namespace Authress.SDK
 
             var key = await getPublicKey(jwkKeyListBaseUrl, jwtHeader.KeyId);
 
-            var verifiedUserIdentity = VerifySignature(jwtToken, key);
+            var verifiedUserIdentity = VerifySignature(jwtToken, key, unverifiedJwtPayload);
             return verifiedUserIdentity;
         }
 
@@ -196,64 +259,36 @@ namespace Authress.SDK
             return Convert.FromBase64String(result);
         }
 
-        private VerifiedUserIdentity VerifySignature(string jwtToken, Jwk key) {
+        private VerifiedUserIdentity VerifySignature(string jwtToken, Jwk key, Client.JWT.JwtPayload unverifiedJwtPayload) {
+            var algorithm = ResolveAlgorithm(key);
+            var tokenParts = jwtToken.Split('.');
+            var signedData = Encoding.UTF8.GetBytes($"{tokenParts[0]}.{tokenParts[1]}");
 
-            var unverifiedJwtPayload = JsonConvert.DeserializeObject<Client.JWT.JwtPayload>(Base64UrlEncoder.Decode(jwtToken.Split('.')[1]));
-
-            if (key.Alg == Alg.EdDSA) {
-                var ed25519alg = SignatureAlgorithm.Ed25519;
-
-                var data = Encoding.UTF8.GetBytes($"{jwtToken.Split('.')[0]}.{jwtToken.Split('.')[1]}");
-
-                var edDsaPublicKey = NSec.Cryptography.PublicKey.Import(ed25519alg, ConvertFromBase64Url("MCowBQYDK2VwAyEA" + key.x), KeyBlobFormat.PkixPublicKey);
-                var signatureData = ConvertFromBase64Url(jwtToken.Split('.')[2]);
-                if (!SignatureAlgorithm.Ed25519.Verify(edDsaPublicKey, data, signatureData)) {
-                    throw new TokenVerificationException($"Unauthorized: Token Signature is not valid.");
+            bool signatureIsValid;
+            try {
+                var signature = ConvertFromBase64Url(tokenParts[2]);
+                // Older SDK versions only read alg and x, so an EdDSA key without kty or crv must keep verifying.
+                if (algorithm == "EdDSA" && (key.kty == null || key.kty == "OKP") && (key.crv == null || key.crv == "Ed25519")) {
+                    var edDsaPublicKey = NSec.Cryptography.PublicKey.Import(SignatureAlgorithm.Ed25519, ConvertFromBase64Url("MCowBQYDK2VwAyEA" + key.x), KeyBlobFormat.PkixPublicKey);
+                    signatureIsValid = SignatureAlgorithm.Ed25519.Verify(edDsaPublicKey, signedData, signature);
+                } else if ((algorithm == "RS256" || algorithm == "RS512") && (key.kty == null || key.kty == "RSA")) {
+                    using var rsa = RSA.Create();
+                    rsa.ImportParameters(new RSAParameters { Modulus = ConvertFromBase64Url(key.n), Exponent = ConvertFromBase64Url(key.e) });
+                    var hash = algorithm == "RS256" ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA512;
+                    signatureIsValid = rsa.VerifyData(signedData, signature, hash, RSASignaturePadding.Pkcs1);
+                } else {
+                    throw new UnsupportedAlgorithmException(algorithm, key.kty);
                 }
-
-                return new VerifiedUserIdentity {
-                    UserId = unverifiedJwtPayload.Subject
-                };
+            } catch (Exception exception) when (exception is FormatException || exception is ArgumentException || exception is CryptographicException) {
+                throw new TokenVerificationException("Unauthorized: Token Signature is not valid.", exception);
             }
 
-            // ELSE assume RS256 or RS512
-            var rsa = new RSACryptoServiceProvider();
-            rsa.ImportParameters(new RSAParameters()
-                {
-                    Modulus = ConvertFromBase64Url(key.n),
-                    Exponent = ConvertFromBase64Url(key.e)
-                });
-
-            var tokenHandler = new JwtSecurityTokenHandler();
-            var validationParameters = new TokenValidationParameters()
-            {
-                ValidateLifetime = true,
-                ValidateAudience = false,
-                ValidateIssuer = true,
-                ValidIssuer = unverifiedJwtPayload.Issuer,
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKey = new RsaSecurityKey(rsa)
-            };
-
-            SecurityToken validatedTokenIdentity;
-            IPrincipal principal;
-            try
-            {
-                principal = tokenHandler.ValidateToken(jwtToken, validationParameters, out validatedTokenIdentity);
+            if (!signatureIsValid) {
+                throw new TokenVerificationException("Unauthorized: Token Signature is not valid.");
             }
-            catch (Exception exception)
-            {
-                throw new TokenVerificationException($"Unauthorized: {exception.Message}");
-            }
-
-            if (principal == null) {
-                throw new TokenVerificationException($"Unauthorized: Invalid token");
-            }
-
-            var verifiedJwtPayload = validatedTokenIdentity as JwtSecurityToken;
 
             return new VerifiedUserIdentity {
-                UserId = verifiedJwtPayload.Subject
+                UserId = unverifiedJwtPayload.Subject
             };
         }
     }

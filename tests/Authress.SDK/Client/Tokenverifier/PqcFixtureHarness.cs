@@ -60,17 +60,6 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             return VerifyTokenWithJwksJson(token, Fixtures["jwks"][jwksVariantName].ToString(Newtonsoft.Json.Formatting.None), CustomDomain);
         }
 
-        public static string JwksJsonWithoutKeysOfUnknownAlg(string jwksVariantName) {
-            var known = new[] { "EdDSA", "RS256", "RS512" };
-            var keys = ((JArray)Fixtures["jwks"][jwksVariantName]["keys"]).Where(key => key["alg"] == null || known.Contains((string)key["alg"]));
-            return new JObject { ["keys"] = new JArray(keys) }.ToString(Newtonsoft.Json.Formatting.None);
-        }
-
-        public static Task<VerificationOutcome> VerifyTokenWithoutKeysOfUnknownAlg(string group, string tokenName) {
-            var fixture = Fixtures[group][tokenName];
-            return VerifyTokenWithJwksJson((string)fixture["token"], JwksJsonWithoutKeysOfUnknownAlg((string)fixture["jwks"]), CustomDomain);
-        }
-
         public static async Task<VerificationOutcome> VerifyTokenWithJwksJson(string token, string jwksJson, string customDomain) {
             EvictJwksCache();
             var requestedUrls = new List<string>();

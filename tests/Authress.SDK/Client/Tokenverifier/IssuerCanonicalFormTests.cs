@@ -41,8 +41,8 @@ namespace Authress.SDK.UnitTests.TokenVerifier
 
         private static async Task<(string, List<Uri>)> VerifyOutcome(string issuerPath, string subject, string userinfo = "", string clientIdClaim = SubjectClaim) {
             var keyId = Guid.NewGuid().ToString();
-            var jwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk {
-                Alg = Alg.EdDSA, kid = keyId, x = Base64Url(signingKey.PublicKey.Export(KeyBlobFormat.RawPublicKey))
+            var jwkResponse = new { keys = new List<Jwk> { new Jwk {
+                Alg = "EdDSA", kid = keyId, x = Base64Url(signingKey.PublicKey.Export(KeyBlobFormat.RawPublicKey))
             } } };
             var fetchedUris = new List<Uri>();
 

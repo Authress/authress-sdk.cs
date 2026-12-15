@@ -38,7 +38,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             var testKeyId = Guid.NewGuid().ToString();
             var authressClientTokenProvider = new AuthressClientTokenProvider($"{testUserId}.{testKeyId}.account.{eddsaKeys.Item1}", authressCustomDomain);
             // setup
-            var edDsaJwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk { Alg = Alg.EdDSA, kid = testKeyId, x = eddsaKeys.Item2 } } };
+            var edDsaJwkResponse = new { keys = new List<Jwk> { new Jwk { Alg = "EdDSA", kid = testKeyId, x = eddsaKeys.Item2 } } };
             var jwtToken = await authressClientTokenProvider.GetBearerToken();
 
             var mockHttpClient = new Mock<HttpClientHandler>(MockBehavior.Strict);
@@ -64,7 +64,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             var testKeyId = Guid.NewGuid().ToString();
             var authressClientTokenProvider = new AuthressClientTokenProvider($"{testUserId}.{testKeyId}.account.{eddsaKeys.Item1}", "authress.login.authress.io");
             // setup
-            var edDsaJwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk { Alg = Alg.EdDSA, kid = testKeyId, x = eddsaKeys.Item2 } } };
+            var edDsaJwkResponse = new { keys = new List<Jwk> { new Jwk { Alg = "EdDSA", kid = testKeyId, x = eddsaKeys.Item2 } } };
             var jwtToken = await authressClientTokenProvider.GetBearerToken();
 
             var mockHttpClient = new Mock<HttpClientHandler>(MockBehavior.Strict);
@@ -90,7 +90,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             var testKeyId = Guid.NewGuid().ToString();
             var authressClientTokenProvider = new AuthressClientTokenProvider($"{testUserId}.{testKeyId}.account.{eddsaKeys.Item1}", "authress.api-eu-west.authress.io");
             // setup
-            var edDsaJwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk { Alg = Alg.EdDSA, kid = testKeyId, x = eddsaKeys.Item2 } } };
+            var edDsaJwkResponse = new { keys = new List<Jwk> { new Jwk { Alg = "EdDSA", kid = testKeyId, x = eddsaKeys.Item2 } } };
             var jwtToken = await authressClientTokenProvider.GetBearerToken();
 
             var mockHttpClient = new Mock<HttpClientHandler>(MockBehavior.Strict);
@@ -117,7 +117,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             var testKeyId = Guid.NewGuid().ToString();
             var authressClientTokenProvider = new AuthressClientTokenProvider($"{testUserId}.{testKeyId}.account.{eddsaKeys.Item1}", "authress.login.authress.io");
             // setup
-            var edDsaJwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk { Alg = Alg.EdDSA, kid = testKeyId, x = eddsaKeys.Item2 } } };
+            var edDsaJwkResponse = new { keys = new List<Jwk> { new Jwk { Alg = "EdDSA", kid = testKeyId, x = eddsaKeys.Item2 } } };
             var jwtToken = await authressClientTokenProvider.GetBearerToken();
 
             var mockHttpClient = new Mock<HttpClientHandler>(MockBehavior.Strict);
@@ -143,7 +143,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             var testKeyId = Guid.NewGuid().ToString();
             var authressClientTokenProvider = new AuthressClientTokenProvider($"{testUserId}.{testKeyId}.account.{eddsaKeys.Item1}", authressCustomDomain);
             // setup
-            var edDsaJwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk { Alg = Alg.EdDSA, kid = testKeyId, x = eddsaKeys.Item2 } } };
+            var edDsaJwkResponse = new { keys = new List<Jwk> { new Jwk { Alg = "EdDSA", kid = testKeyId, x = eddsaKeys.Item2 } } };
             var jwtToken = await authressClientTokenProvider.GetBearerToken();
 
             var mockHttpClient = new Mock<HttpClientHandler>(MockBehavior.Strict);
@@ -185,8 +185,8 @@ namespace Authress.SDK.UnitTests.TokenVerifier
             csp.ImportParameters(DotNetUtilities.ToRSAParameters((RsaKeyParameters)new PemReader(new StringReader(rsa512Keys.Item2)).ReadObject()));
             var rsaParameters = csp.ExportParameters(false);
 
-            var rsaJwkResponse = new JwkResponse { Keys = new List<Jwk> { new Jwk {
-                Alg = Alg.RS256, kid = testKeyId, n = Convert.ToBase64String(rsaParameters.Modulus), e = Convert.ToBase64String(rsaParameters.Exponent)
+            var rsaJwkResponse = new { keys = new List<Jwk> { new Jwk {
+                Alg = "RS256", kid = testKeyId, n = Convert.ToBase64String(rsaParameters.Modulus), e = Convert.ToBase64String(rsaParameters.Exponent)
             } } };
             var jwtToken = await authressClientTokenProvider.GetBearerToken();
 
