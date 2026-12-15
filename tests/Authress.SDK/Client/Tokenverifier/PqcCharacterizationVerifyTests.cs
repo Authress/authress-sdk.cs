@@ -19,7 +19,6 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         private const string Es256EnumError = "Error converting value \"ES256\" to type 'Authress.SDK.Alg'";
         private const string MlDsa44EnumError = "Error converting value \"ML-DSA-44\" to type 'Authress.SDK.Alg'";
         private const string UnknownAlgEnumError = "Error converting value \"XYZ-1\" to type 'Authress.SDK.Alg'";
-        private const string MissingExpirationError = "IDX10225: Lifetime validation failed. The token is missing an Expiration Time.";
 
         private static VerificationOutcome AssertRejected(VerificationOutcome outcome, Type exceptionType, string messagePart) {
             outcome.Error.Should().NotBeNull("the token is expected to be rejected");
@@ -77,10 +76,10 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         }
 
         [Fact]
-        public async Task WillChangeInPhase1_ValidRs512TokenWhenJwkHasNoAlg_IsRejectedForMissingExpirationNotForTheMissingAlg() {
+        public async Task WillChangeInPhase1_ValidRs512TokenWhenJwkHasNoAlg_IsAcceptedBecauseTheMissingAlgFallsIntoTheRsaBranch() {
             var outcome = await PqcFixtureHarness.Verify("tokens", "validRS512WhenJwkHasNoAlg");
 
-            AssertRejected(outcome, typeof(TokenVerificationException), MissingExpirationError);
+            AssertAccepted(outcome, "user_fixture");
         }
 
         [Fact]
@@ -153,11 +152,17 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         [InlineData("validRS512With4096BitKey")]
         [InlineData("validRS256With2048BitKey")]
         [InlineData("validRS512WhenJwkHasNoAlg")]
-        [InlineData("headerAlgRS256ForRS512Key")]
-        public async Task WillChangeInPhase1_FixtureRsaToken_IsRejectedBecauseTheRsaBranchCannotReadAnExpBeyondYear2038(string tokenName) {
+        public async Task FixtureRsaToken_WithAnExpBeyondYear2038_IsAcceptedOnceTheJwksKeysWithUnknownAlgAreRemoved(string tokenName) {
             var outcome = await PqcFixtureHarness.VerifyTokenWithoutKeysOfUnknownAlg("tokens", tokenName);
 
-            AssertRejected(outcome, typeof(TokenVerificationException), MissingExpirationError);
+            AssertAccepted(outcome, "user_fixture");
+        }
+
+        [Fact]
+        public async Task HeaderAlgRs256ForAnRs512SignedToken_IsRejectedBecauseTheSha512SignatureFailsSha256Verification() {
+            var outcome = await PqcFixtureHarness.VerifyTokenWithoutKeysOfUnknownAlg("tokens", "headerAlgRS256ForRS512Key");
+
+            AssertRejected(outcome, typeof(TokenVerificationException), "IDX10503: Signature validation failed.");
         }
 
         [Theory]
@@ -191,18 +196,25 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         }
 
         [Theory]
-        [InlineData("validRS512With1024BitKey")]
         [InlineData("validRS512With3072BitKey")]
         [InlineData("validRS512With8192BitKey")]
-        [InlineData("validRS512With8200BitKey")]
         [InlineData("validRS256With3072BitKey")]
-        public async Task WillChangeInPhase1_RsaKeySizeToken_IsRejectedForMissingExpirationBeforeTheKeySizeIsEverChecked(string tokenName) {
+        public async Task RsaToken_WithinTheKeySizeBounds_IsAccepted(string tokenName) {
             var outcome = await PqcFixtureHarness.Verify("tokens", tokenName);
 
-            AssertRejected(outcome, typeof(TokenVerificationException), MissingExpirationError);
+            AssertAccepted(outcome, "user_fixture");
         }
 
-        // The key below is the static RSA key already used by VerifyTokenTests. The exp is static and before 2038 because the RSA branch cannot read a larger exp.
+        [Theory]
+        [InlineData("validRS512With1024BitKey")]
+        [InlineData("validRS512With8200BitKey")]
+        public async Task WillChangeInPhase2_RsaToken_OutsideTheKeySizeBounds_IsAccepted(string tokenName) {
+            var outcome = await PqcFixtureHarness.Verify("tokens", tokenName);
+
+            AssertAccepted(outcome, "user_fixture");
+        }
+
+        // The key below is the static RSA key already used by VerifyTokenTests.
         private const string StaticRsaPrivateKeyBase64 = "MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDClKx0rcN5hgtLrCrUtpeErBu8wAQIU0Rc3mnb5Kcg4wn6EGvPhyhCTVVpDtBdFyKXmg3hwhI57yON2jeikHsr3pFm6AbgTs4lHlwFJxEIrQYOvD5wxGeiy5boOTCIWl27OtohJOYiRqHvoVzltcOFgESTvTXID0tIDJMnyADfrUyXD2tavHoqaifhGN9eT9ObsnGo7OaIiSspvgm/Sz8zVBumv8DMDM9FMlOPqeXFFhy1ADEQ4LQh6ZuJ7hs78aVBjq7vQmlWYsWu1yIlC4Qufhhnt5/lAsVTHp2YmEqZHWpqrBaus1kXmhG/YZMvzRLfLkv1vi26z/MJoemA3E5tAgMBAAECgf9i5Tk1/QO/0ZWDZlUwAeOAs7Mfe9V5lEz2Q6BnKIQO/puwmigC70v1fh58ZBDrnH9PsQ5RhykNyPegYU581yxOvMqSt0+Bjxe3LqWKylYeAUcYtiupGUEe1Al8INrVidKCokm7VJcummYzsJt1JPKd+SThrCwMcP9X9oCOmm/XPq+o5HjzovxN9MxJLhsZH6oBqcMD/nBf0aLPYPMRRM/6CxvWHQdMYGHhUdfUtRHR977ZwPJEOTe0p8Z+zNM/yZ3oSaLyu8928kpeFWQWkNEOj71DLpFkOtPRMeXIxlaL7wIEAas2oeBTmdkpJuRQG9sjsBLJVaBnoCzBcXqY6vECgYEA/4njaT2SfBs4URqVFyBPTc9a/gCipOegzLFP1+T+Ng5qbmlGxpTmqdqFpPa/N3BmzrLs/PHJcDc5hAD8B6ChsSPozRLtathFr7YT/SJi2GLBikRj/+UwsO5pWNLUkKUqA80G1G2rRaj1PoXhOm9sB4E9bm/pghFUYCwUrFEqhHECgYEAwu6cNZNnBO1enyoBsT9LWnr8MeLP9Seqr2vWGKY5awliEDW/LebvryEfEumTMDjMPa+1nBdsWMJ4O+fdGaLIGet8TKBD8Lt+00N2ZRvJAmS6DLfZkhUOawzi51tQYuJhHdQJavXOzAMOjDytAQr23m5D+ffb/wi5Qm5VdrNod70CgYEA20LMT1vWmgidHPIrJQnDIieekr2m0MoyrhAiS0QgX++koRJR+UiAVxO6gp552i7m98qNEEjCqDeqcTqLBlxtANqoAXaRIpFp0efwZM4hdDvghyxBhat5SQd4ew+D9ozRbSt6BcIIKKBdtgUYCZTbY+Ef/eemu8T02gRYxLZsPfECgYAZHNpdAJdmCBqHkMbVCd1wU6XH23uFDs4reU4EsO12v6e1hOcTR8wbGL5DFnpS3Q5a6BcSe+YGbU9GEHHoipMS28aQrJj0G4OUPf2zuuejekyJtOm/qxzHZ8qXmaj6hEWUrStlbzNsDvzBzlNPbhUtxLDXNDpQWdRcHZC/EQ/lVQKBgQD8aQs5tYZ0Zt6zLAw8J43M4vGsTTEL9YziSRfVdRYMr1yAPMoVQxujjY4+hYm9//BK2Kfq2yxTYpN+ShoJJWY4GGrJt5ZGsbIgJpdBP7UzMbZXg7CvwsKtPnKk7iuNPUxF7B856zOwHwbsPYNAJB3snerTLIy2/00oOXIVGYAJEw==";
         private const long ExpInYear2037 = 2145916800;
 
@@ -223,7 +235,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         }
 
         [Fact]
-        public async Task Rs512Token_SignedWithRsaSha512_IsAcceptedWhenExpIsBeforeYear2038() {
+        public async Task Rs512Token_SignedWithRsaSha512_IsAccepted() {
             var (token, jwksJson) = SignWithStaticRsaKey("RS512", "RS512", HashAlgorithmName.SHA512, "rs512-static");
 
             var outcome = await PqcFixtureHarness.VerifyTokenWithJwksJson(token, jwksJson, PqcFixtureHarness.CustomDomain);
@@ -232,7 +244,7 @@ namespace Authress.SDK.UnitTests.TokenVerifier
         }
 
         [Fact]
-        public async Task Rs256Token_SignedWithRsaSha256_IsAcceptedWhenExpIsBeforeYear2038() {
+        public async Task Rs256Token_SignedWithRsaSha256_IsAccepted() {
             var (token, jwksJson) = SignWithStaticRsaKey("RS256", "RS256", HashAlgorithmName.SHA256, "rs256-static");
 
             var outcome = await PqcFixtureHarness.VerifyTokenWithJwksJson(token, jwksJson, PqcFixtureHarness.CustomDomain);
