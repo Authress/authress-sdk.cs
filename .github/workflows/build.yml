@@ -13,6 +13,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
     - uses: actions/checkout@v7
@@ -27,16 +30,20 @@ jobs:
       run: dotnet build
     - name: Test
       run: dotnet test -c Release || exit 1
+    - name: NuGet login
+      if: github.repository_owner == 'Authress' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && github.event_name == 'push'
+      uses: NuGet/login@v1
+      id: login
+      with:
+        user: authress
     - name: Deploy
       if: github.repository_owner == 'Authress' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && github.event_name == 'push'
-      env:
-        NUGET_KEY: ${{ secrets.NUGET_KEY }}
       run: |
         branchId="${GITHUB_REF/refs\/heads\/release\//}"
         buildNumber="${branchId}.${GITHUB_RUN_NUMBER}"
         sed "s/0.0.1/${buildNumber}/g" src/Authress.SDK/*.csproj -i
         dotnet pack -c Release -o artifacts || exit 1
-        dotnet nuget push artifacts/Authress.SDK.${buildNumber}.nupkg -s "https://api.nuget.org/v3/index.json" -k "$NUGET_KEY"
+        dotnet nuget push artifacts/Authress.SDK.${buildNumber}.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
 
     - name: Create Github Release and Tag
       if: github.repository_owner == 'Authress' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && github.event_name == 'push'
