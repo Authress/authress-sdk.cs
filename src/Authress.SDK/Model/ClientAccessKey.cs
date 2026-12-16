@@ -71,10 +71,16 @@ namespace Authress.SDK.DTO
     }
 
     /// <summary>
-    /// Empty Access key request for POST
+    /// Access key request for POST. The API rejects any property other than publicKey and algorithm.
     /// </summary>
     public class AccessKeyRequest
     {
+        /// <summary>The DER-encoded SPKI public key as a base64 string.</summary>
+        [JsonProperty(PropertyName = "publicKey", NullValueHandling = NullValueHandling.Ignore)]
+        public string PublicKey { get; set; }
 
+        /// <summary>The signing algorithm of the key.</summary>
+        [JsonProperty(PropertyName = "algorithm", NullValueHandling = NullValueHandling.Ignore)]
+        public string Algorithm { get; set; }
     }
 }

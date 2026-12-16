@@ -48,15 +48,8 @@ namespace Authress.SDK
 
             var path = $"/v1/clients/{clientId}/access-keys";
             var client = await authressHttpClientProvider.GetHttpClientAsync();
-            object body = accessKey ?? (object)new AccessKeyRequest();
-            // ClientAccessKey also models response-only fields, which must not be sent as nulls
-            var serializerSettings = new Newtonsoft.Json.JsonSerializerSettings
-            {
-                MissingMemberHandling = Newtonsoft.Json.MissingMemberHandling.Ignore,
-                ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver(),
-                NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore
-            };
-            using (var response = await client.PostAsync(path, body.ToHttpContent(serializerSettings)))
+            var body = new AccessKeyRequest { PublicKey = accessKey?.PublicKey, Algorithm = accessKey?.Algorithm };
+            using (var response = await client.PostAsync(path, body.ToHttpContent()))
             {
                 await response.ThrowIfNotSuccessStatusCode();
                 return await response.Content.ReadAsAsync<ClientAccessKey>();
