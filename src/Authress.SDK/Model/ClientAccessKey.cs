@@ -46,6 +46,14 @@ namespace Authress.SDK.DTO
         public string AccessKey { get; set; }
 
         /// <summary>
+        /// The client secret returned by the API when the key is created. Never sent in requests.
+        /// </summary>
+        /// <value>The client secret.</value>
+        [DataMember(Name = "clientSecret", EmitDefaultValue = false)]
+        [JsonProperty(PropertyName = "clientSecret", NullValueHandling = NullValueHandling.Ignore)]
+        public string ClientSecret { get; set; }
+
+        /// <summary>
         /// Specify a public key on access key creation to bring your own private key. When left blank, Authress will automatically generate a private and public key pair and then return the private key as part of the request. This property holds the DER-encoded SPKI public key as a base64 string.
         /// </summary>
         /// <value>The DER-encoded SPKI public key as a base64 string.</value>
