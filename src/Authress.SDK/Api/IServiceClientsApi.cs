@@ -19,8 +19,9 @@ namespace Authress.SDK.Api
         /// Request a new access key Create a new access key for the client so that a service can authenticate with Authress as that client. Using the client will allow delegation of permission checking of users.
         /// </summary>
         /// <param name="clientId">The unique identifier of the client.</param>
+        /// <param name="accessKey">Optional. Specify `PublicKey` (and optionally `Algorithm`) to upload your own public key; when omitted Authress generates an EdDSA key.</param>
         /// <returns>ClientAccessKey</returns>
-        Task<ClientAccessKey> RequestAccessKey (string clientId);
+        Task<ClientAccessKey> RequestAccessKey (string clientId, ClientAccessKey accessKey = null);
         /// <summary>
         /// Delete a client This deletes the service client.
         /// </summary>

@@ -39,16 +39,24 @@ namespace Authress.SDK
         /// Request a new access key Create a new access key for the client so that a service can authenticate with Authress as that client. Using the client will allow delegation of permission checking of users.
         /// </summary>
         /// <param name="clientId">The unique identifier of the client.</param>
+        /// <param name="accessKey">Optional. Specify `PublicKey` (and optionally `Algorithm`) to upload your own public key; when omitted Authress generates an EdDSA key.</param>
         /// <returns>ClientAccessKey</returns>
-        public async Task<ClientAccessKey> RequestAccessKey (string clientId)
+        public async Task<ClientAccessKey> RequestAccessKey (string clientId, ClientAccessKey accessKey = null)
         {
             // verify the required parameter 'clientId' is set
             if (clientId == null) throw new ArgumentNullException("Missing required parameter 'clientId'.");
 
             var path = $"/v1/clients/{clientId}/access-keys";
             var client = await authressHttpClientProvider.GetHttpClientAsync();
-            var body = new AccessKeyRequest();
-            using (var response = await client.PostAsync(path, body.ToHttpContent()))
+            object body = accessKey ?? (object)new AccessKeyRequest();
+            // ClientAccessKey also models response-only fields, which must not be sent as nulls
+            var serializerSettings = new Newtonsoft.Json.JsonSerializerSettings
+            {
+                MissingMemberHandling = Newtonsoft.Json.MissingMemberHandling.Ignore,
+                ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver(),
+                NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore
+            };
+            using (var response = await client.PostAsync(path, body.ToHttpContent(serializerSettings)))
             {
                 await response.ThrowIfNotSuccessStatusCode();
                 return await response.Content.ReadAsAsync<ClientAccessKey>();
