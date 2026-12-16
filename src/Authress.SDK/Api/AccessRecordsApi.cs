@@ -134,13 +134,14 @@ namespace Authress.SDK
             var path = $"/v1/records/{System.Web.HttpUtility.UrlEncode(recordId)}";
             var client = await authressHttpClientProvider.GetHttpClientAsync();
 
-            using (var request = new HttpRequestMessage(HttpMethod.Post, path))
+            using (var request = new HttpRequestMessage(HttpMethod.Put, path))
             {
                 request.Content = accessRecord.ToHttpContent();
                 if (expectedLastModifiedTime.HasValue) {
-                    request.Headers.Add("If-Unmodified-Since", expectedLastModifiedTime.Value.ToString("o", CultureInfo.InvariantCulture));
+                    // The API takes an ISO 8601 date-time of at most 32 characters, which .NET's typed If-Unmodified-Since header (RFC 1123 only) rejects
+                    request.Headers.TryAddWithoutValidation("If-Unmodified-Since", expectedLastModifiedTime.Value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
                 }
-                using (var response = await client.PostAsync(path, accessRecord.ToHttpContent()))
+                using (var response = await client.SendAsync(request))
                 {
                     await response.ThrowIfNotSuccessStatusCode();
                     return await response.Content.ReadAsAsync<AccessRecord>();
