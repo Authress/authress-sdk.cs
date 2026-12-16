@@ -44,6 +44,22 @@ namespace Authress.SDK.DTO
         [DataMember(Name = "accessKey", EmitDefaultValue = false)]
         [JsonProperty(PropertyName = "accessKey")]
         public string AccessKey { get; set; }
+
+        /// <summary>
+        /// Specify a public key on access key creation to bring your own private key. When left blank, Authress will automatically generate a private and public key pair and then return the private key as part of the request. This property holds the DER-encoded SPKI public key as a base64 string.
+        /// </summary>
+        /// <value>The DER-encoded SPKI public key as a base64 string.</value>
+        [DataMember(Name = "publicKey", EmitDefaultValue = false)]
+        [JsonProperty(PropertyName = "publicKey", NullValueHandling = NullValueHandling.Ignore)]
+        public string PublicKey { get; set; }
+
+        /// <summary>
+        /// The signing algorithm of the key. When specifying a `publicKey` this is optional, when it is not specified it is determined from the key: Ed25519 keys are EdDSA and RSA keys are RS512. Keys that Authress generates are always EdDSA.
+        /// </summary>
+        /// <value>The signing algorithm of the key.</value>
+        [DataMember(Name = "algorithm", EmitDefaultValue = false)]
+        [JsonProperty(PropertyName = "algorithm", NullValueHandling = NullValueHandling.Ignore)]
+        public string Algorithm { get; set; }
     }
 
     /// <summary>
